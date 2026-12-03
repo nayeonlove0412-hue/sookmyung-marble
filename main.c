@@ -29,9 +29,10 @@ typedef struct {
     int credit;         //accumulated credit
     int experimenting;  //1 - in experiment, 0 - otherwise
     int expThreshold;   //minimum die result to finish the experiment
+    int graduated;      //1 - moved to home with enough credit, 0 - otherwise
 } player_t;
 
-static player_t players[MAX_PLAYER];
+static player_t* players;   //allocated for player_nr players in main
 static int player_nr;
 
 
@@ -43,9 +44,7 @@ float calcAverageGrade(int player); //calculate average grade of the player
 smmGrade_e takeLecture(int player, char *lectureName, int credit); //take the lecture (insert a grade of the player)
 void* findGrade(int player, char *lectureName); //find the grade from the player's grade history
 void printGrades(int player); //print all the grade history of the player
-#if 0
 int isGraduated(void); //check if any player is graduated
-#endif
 
 
 
@@ -111,6 +110,7 @@ void generatePlayers(int n, int initEnergy)
         players[i].credit = 0;
         players[i].experimenting = 0;
         players[i].expThreshold = 0;
+        players[i].graduated = 0;
     }
 }
 
@@ -127,8 +127,9 @@ void printPlayerStatus(void)
                smmObj_getName(node), smmObj_getNodeName(smmObj_getType(node)),
                players[i].credit, players[i].energy);
         if (players[i].experimenting)
-            printf(", in experiment (needs %i or more)", players[i].expThreshold);
-        printf("\n");
+            printf(", experiment : yes (needs %i or more)\n", players[i].expThreshold);
+        else
+            printf(", experiment : no\n");
     }
     printf("---------------------------------------------------\n");
 }
@@ -188,6 +189,38 @@ void printGrades(int player)
 }
 
 
+//return value : 1 - a player has graduated (see goForward), 0 - otherwise
+int isGraduated(void)
+{
+    int i;
+
+    for (i=0;i<player_nr;i++)
+    {
+        if (players[i].graduated)
+            return 1;
+    }
+
+    return 0;
+}
+
+
+//print the graduated player and the player's lectures
+static void printResult(void)
+{
+    int i;
+
+    printf("\n==================== game over ====================\n");
+    for (i=0;i<player_nr;i++)
+    {
+        if (players[i].graduated)
+        {
+            printf("%s graduated! (credit %i)\n", players[i].name, players[i].credit);
+            printGrades(i);
+        }
+    }
+}
+
+
 //return value : random grade (SMMGRADE_MAX - failed to store the grade)
 smmGrade_e takeLecture(int player, char *lectureName, int credit)
 {
@@ -217,7 +250,16 @@ void goForward(int player, int step)
 
         //home gives energy at the moment of passing (including arrival)
         if (smmObj_getType(node) == SMMNODE_TYPE_HOME)
+        {
             addEnergy(player, smmObj_getEnergy(node));
+
+            //graduate immediately at home, without moving the remaining steps
+            if (players[player].credit >= GRADUATE_CREDIT)
+            {
+                players[player].graduated = 1;
+                return;
+            }
+        }
     }
 }
 
@@ -478,10 +520,17 @@ int main(int argc, const char * argv[]) {
             return 0;
     }
     while (player_nr < 1 || player_nr > MAX_PLAYER);
+
+    players = (player_t*)calloc(player_nr, sizeof(player_t));
+    if (players == NULL)
+    {
+        printf("[ERROR] failed to allocate memory for %i players\n", player_nr);
+        return -1;
+    }
     generatePlayers(player_nr, smmObj_getEnergy(smmdb_getData(LISTNO_NODE, homeNode)));
 
     //3. SM Marble game starts ---------------------------------------------------------------------------------
-    while (1) //TODO: is anybody graduated?
+    while (isGraduated() == 0) //is anybody graduated?
     {
         int die_result;
 
@@ -510,6 +559,13 @@ int main(int argc, const char * argv[]) {
         //4-5. next turn
         turn = (turn + 1)%player_nr;
     }
+
+    //4. print the result (not printed when the game is quit)
+    if (isGraduated())
+        printResult();
+
+    free(players);
+    players = NULL;
 
     return 0;
 }
